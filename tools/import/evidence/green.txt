@@ -1,0 +1,17 @@
+test_a_same_named_tag_never_replaces_the_branch_asked_for (__main__.ImportTest.test_a_same_named_tag_never_replaces_the_branch_asked_for) ... ok
+test_bad_inputs_are_refused_before_any_write (__main__.ImportTest.test_bad_inputs_are_refused_before_any_write) ... ok
+test_existing_branch_is_refused_and_kept (__main__.ImportTest.test_existing_branch_is_refused_and_kept) ... ok
+test_failed_read_writes_nothing_and_a_retry_keeps_existing_data (__main__.ImportTest.test_failed_read_writes_nothing_and_a_retry_keeps_existing_data) ... ok
+test_files_outside_the_folder_are_never_carried (__main__.ImportTest.test_files_outside_the_folder_are_never_carried) ... ok
+test_import_is_repeatable_to_the_same_commits (__main__.ImportTest.test_import_is_repeatable_to_the_same_commits) ... ok
+test_joined_tree_keeps_template_files_and_driver_wins_its_own_names (__main__.ImportTest.test_joined_tree_keeps_template_files_and_driver_wins_its_own_names) ... ok
+test_main_folder_history_comes_across_with_authors (__main__.ImportTest.test_main_folder_history_comes_across_with_authors) ... ok
+test_network_sources_are_refused_in_tests (__main__.ImportTest.test_network_sources_are_refused_in_tests) ... ok
+test_out_of_time_writes_nothing_and_leaves_no_fetched_ref (__main__.ImportTest.test_out_of_time_writes_nothing_and_leaves_no_fetched_ref) ... ok
+test_pull_request_branch_alone_carries_its_whole_folder_history (__main__.ImportTest.test_pull_request_branch_alone_carries_its_whole_folder_history) ... ok
+test_pull_request_branch_comes_across_after_main (__main__.ImportTest.test_pull_request_branch_comes_across_after_main) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 3.620s
+
+OK

@@ -40,3 +40,18 @@ echo '{"repository":"example/site","ticket":7,"skill":"build-ticket","harness":"
   | adapters/template/driver start          # {"error": "the template starts no harness unless OPENWIZ_TEMPLATE_LIVE=1 is set", "next": "write your own command for your harness, or set OPENWIZ_TEMPLATE_LIVE=1 on purpose for a live check"}
 adapters/template/driver schema             # every command's JSON Schema
 ```
+
+## Import
+
+`tools/import/import-driver.py` moves one driver that already lives in OpenWiz into a new repository made from this template, with its commits and authors intact. It fetches one full ref from OpenWiz (`refs/heads/main` or `refs/pull/<N>/head`, so a same-named tag can never stand in), rewrites every commit that touched the driver's folder so that folder becomes the repository root (author, committer, dates and message kept; signatures dropped), and joins that history onto your template commit with one merge commit on a new branch. Nothing outside the folder is carried, so a pull request's kernel-side changes (CI row, release list, import paths) stay behind. Standard library and `git` 2.38 or later only.
+
+```sh
+# a merged driver: its folder's history on OpenWiz main
+python3 -I tools/import/import-driver.py --source https://github.com/openwizdev/OpenWiz.git \
+  --ref refs/heads/main --folder adapters/<name> --branch import/<name>
+# an open pull request: its branch's history for the same folder, joined onto the import above
+python3 -I tools/import/import-driver.py --source https://github.com/openwizdev/OpenWiz.git \
+  --ref refs/pull/<N>/head --folder adapters/<name> --onto import/<name> --branch import/<name>-pr<N>
+```
+
+A move ticket pushes the first branch as `main` (the driver's own files replace the template's files of the same top-level name; the template's CI, `tools/` and `kit-commit` stay), then opens the second as the driver's first pull request. Both imports rewrite the same commits to the same ids, so the pull request shows only that branch's own commits. The tool writes one new branch and nothing else (git keeps the fetched objects until its next `gc`, but only that branch is ever pushed): it refuses an existing branch, a folder missing at the ref, or a pull request that conflicts with `--onto`, and leaves every ref as it was, so a failed run can be retried as is. `--timeout` (default 900 seconds) bounds the whole run. Its tests use local fixture repositories and no network: `python3 -I tools/import/test_import.py`.

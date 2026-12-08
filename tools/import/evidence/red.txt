@@ -1,0 +1,119 @@
+FFFFFFFFFF
+======================================================================
+FAIL: test_bad_inputs_are_refused_before_any_write (__main__.ImportTest.test_bad_inputs_are_refused_before_any_write)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 220, in test_bad_inputs_are_refused_before_any_write
+    self.assertEqual(r.returncode, 1 if folder == 'adapters/none' else 2, (folder, r.stderr))
+AssertionError: 2 != 1 : ('adapters/none', "/usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory\n")
+
+======================================================================
+FAIL: test_existing_branch_is_refused_and_kept (__main__.ImportTest.test_existing_branch_is_refused_and_kept)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 197, in test_existing_branch_is_refused_and_kept
+    self.assertEqual(r.returncode, 1, r.stderr)
+AssertionError: 2 != 1 : /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_failed_read_writes_nothing_and_a_retry_keeps_existing_data (__main__.ImportTest.test_failed_read_writes_nothing_and_a_retry_keeps_existing_data)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 206, in test_failed_read_writes_nothing_and_a_retry_keeps_existing_data
+    self.assertEqual(r.returncode, 1, r.stderr)
+AssertionError: 2 != 1 : /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_files_outside_the_folder_are_never_carried (__main__.ImportTest.test_files_outside_the_folder_are_never_carried)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 152, in test_files_outside_the_folder_are_never_carried
+    self.do_import('main')
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_import_is_repeatable_to_the_same_commits (__main__.ImportTest.test_import_is_repeatable_to_the_same_commits)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 241, in test_import_is_repeatable_to_the_same_commits
+    self.do_import('main')
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_joined_tree_keeps_template_files_and_driver_wins_its_own_names (__main__.ImportTest.test_joined_tree_keeps_template_files_and_driver_wins_its_own_names)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 163, in test_joined_tree_keeps_template_files_and_driver_wins_its_own_names
+    self.do_import('main')
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_main_folder_history_comes_across_with_authors (__main__.ImportTest.test_main_folder_history_comes_across_with_authors)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 141, in test_main_folder_history_comes_across_with_authors
+    r = self.do_import('main')
+        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_network_sources_are_refused_in_tests (__main__.ImportTest.test_network_sources_are_refused_in_tests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 236, in test_network_sources_are_refused_in_tests
+    self.assertEqual(r.returncode, 1, r.stderr)
+AssertionError: 2 != 1 : /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_pull_request_branch_alone_carries_its_whole_folder_history (__main__.ImportTest.test_pull_request_branch_alone_carries_its_whole_folder_history)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 188, in test_pull_request_branch_alone_carries_its_whole_folder_history
+    self.do_import('refs/pull/7/head')
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+======================================================================
+FAIL: test_pull_request_branch_comes_across_after_main (__main__.ImportTest.test_pull_request_branch_comes_across_after_main)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 173, in test_pull_request_branch_comes_across_after_main
+    self.do_import('main')
+  File "/home/synthetic/work/driver-template/tools/import/test_import.py", line 120, in do_import
+    self.assertEqual(r.returncode, 0, f'import failed\nstdout: {r.stdout}\nstderr: {r.stderr}')
+AssertionError: 2 != 0 : import failed
+stdout: 
+stderr: /usr/bin/python3: can't open file '/home/synthetic/work/driver-template/tools/import/import-driver.py': [Errno 2] No such file or directory
+
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.184s
+
+FAILED (failures=10)
