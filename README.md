@@ -40,3 +40,22 @@ echo '{"repository":"example/site","ticket":7,"skill":"build-ticket","harness":"
   | adapters/template/driver start          # {"error": "the template starts no harness unless OPENWIZ_TEMPLATE_LIVE=1 is set", "next": "write your own command for your harness, or set OPENWIZ_TEMPLATE_LIVE=1 on purpose for a live check"}
 adapters/template/driver schema             # every command's JSON Schema
 ```
+
+## Receipt
+
+After tagging and publishing a release `v<major>.<minor>.<patch>` and listing the driver in `openwizdev/WizMarket`, run the receipt tool from a clean checkout of that exact tag on your own machine, using your own signed-in harness and `gh` logins:
+
+```sh
+python3 -I tools/receipt/receipt.py \
+  --listing <listing-id> \
+  --host <real-host> \
+  --tag v1.0.0 \
+  --ticket-repo <owner/throwaway-repo> \
+  --ticket <number> \
+  --harness <harness> \
+  --model <model>
+```
+
+The tool checks `schema.json` and the README against the pinned OpenWiz commit in `kit-commit`, runs all five checks of `kernel/driver-kit/kit.py` on your throwaway ticket, and writes the 14-line WizMarket v1 receipt to `~/.local/state/openwiz-receipts/receipts/<listing>/<YYYY-MM-DD>-<commit12>.txt` (override with `--out <dir>`, never overwriting an existing receipt). Pass `--receipt-only` to stop after writing the local receipt.
+
+Before attaching `receipt.txt` to the GitHub release or opening the WizMarket pull request, the tool verifies the GitHub release tag and existing WizMarket listing, shows the exact receipt and planned actions, and asks you to type `yes`. Without an exact `yes`, nothing is attached and no pull request is opened. The throwaway repository and ticket never appear in the receipt or the pull request.
