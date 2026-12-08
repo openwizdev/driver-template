@@ -9,7 +9,7 @@ Effort: passed as each harness's own flag, for the harnesses and levels in the t
 | `pi` | can't (pi sets its level with `--thinking`, not `--effort`, and the template maps no flag for it) |
 | any other harness | can't (the template has checked no other harness's own `--help`) |
 
-Driver: template
+Driver: planted-mismatch
 Abilities: start, wake, stop, effort
 
 Part of [OpenWiz](https://openwiz.dev), the open source agent factory.

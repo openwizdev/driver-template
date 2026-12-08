@@ -59,14 +59,14 @@ class FixtureCITest(unittest.TestCase):
         cls.kit_commit = raw.rstrip('\n')
         cls._class_tmp = tempfile.TemporaryDirectory(prefix='openwiz-fixture-ci-test-')
         cls.class_dir = Path(cls._class_tmp.name)
-        env_dir = os.environ.get('OPENWIZ_KIT_DIR')
         env_cache = os.environ.get('OPENWIZ_KIT_CACHE')
-        if env_dir and Path(env_dir).is_dir():
-            cls.kit_dir = Path(env_dir)
-        elif env_cache and (Path(env_cache) / cls.kit_commit).is_dir():
-            cls.kit_dir = Path(env_cache) / cls.kit_commit
+        if env_cache and (Path(env_cache) / cls.kit_commit).is_dir():
+            cls.kit_cache = Path(env_cache)
+            cls.kit_dir = cls.kit_cache / cls.kit_commit
         else:
-            cls.kit_dir = init_kit_source(cls.class_dir / 'kit', cls.kit_commit)
+            cls.kit_cache = cls.class_dir / 'cache'
+            cls.kit_cache.mkdir()
+            cls.kit_dir = init_kit_source(cls.kit_cache / cls.kit_commit, cls.kit_commit)
 
     @classmethod
     def tearDownClass(cls):
@@ -81,7 +81,7 @@ class FixtureCITest(unittest.TestCase):
 
     def test_clean_template_passes_all_checks_end_to_end(self):
         before = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if '.git' not in p.parts)
-        p = run_tool('--repo-dir', str(ROOT), '--kit-dir', str(self.kit_dir), '--timeout', '120')
+        p = run_tool('--repo-dir', str(ROOT), '--kit-cache', str(self.kit_cache), '--timeout', '120')
         self.assertEqual(p.returncode, 0, f'stdout:\n{p.stdout}\nstderr:\n{p.stderr}')
         lines = p.stdout.splitlines()
         pass_lines = [line for line in lines if line.startswith('pass ')]
@@ -97,10 +97,10 @@ class FixtureCITest(unittest.TestCase):
         repo = copy_template(self.tmp / 'repo')
         driver = repo / 'driver'
         text = driver.read_text(encoding='utf-8')
-        broken = text.replace("'openwiz:records v1'", "'openwiz:records v0'", 1)
+        broken = text.replace("'openwiz:records v1'", "'openwiz:records v2'", 1)
         self.assertNotEqual(broken, text)
         driver.write_text(broken, encoding='utf-8')
-        p = run_tool('--repo-dir', str(repo), '--kit-dir', str(self.kit_dir), '--skip-driver-tests', '--timeout', '60')
+        p = run_tool('--repo-dir', str(repo), '--kit-cache', str(self.kit_cache), '--skip-driver-tests', '--timeout', '60')
         self.assertEqual(p.returncode, 1, f'stdout:\n{p.stdout}\nstderr:\n{p.stderr}')
         self.assertIn('fail version: it names no openwiz:records v1', p.stdout + p.stderr)
         self.assertNotIn('ok:', p.stdout)
@@ -109,7 +109,7 @@ class FixtureCITest(unittest.TestCase):
         repo = copy_template(self.tmp / 'repo')
         schema = repo / 'schema.json'
         schema.write_bytes(schema.read_bytes() + b'\n')
-        p = run_tool('--repo-dir', str(repo), '--kit-dir', str(self.kit_dir), '--skip-driver-tests', '--timeout', '60')
+        p = run_tool('--repo-dir', str(repo), '--kit-cache', str(self.kit_cache), '--skip-driver-tests', '--timeout', '60')
         self.assertEqual(p.returncode, 1, f'stdout:\n{p.stdout}\nstderr:\n{p.stderr}')
         self.assertIn('fail schema:', p.stdout + p.stderr)
         self.assertNotIn('ok:', p.stdout)
@@ -123,14 +123,14 @@ class FixtureCITest(unittest.TestCase):
             ('duplicate-abilities', base_readme + '\nAbilities: start, wake, stop, effort\n', 'fail readme:'),
             ('missing-effort', '\n'.join(l for l in base_readme.splitlines() if not l.startswith('Effort:')) + '\n', 'fail readme:'),
             ('broken-effort-kit', base_readme.replace(
-                "Effort: passed as each harness's own flag, for the harnesses and levels in the table below; any other harness or level is refused",
-                'Effort: broken', 1), 'fail start: effort:'),
+                '| `fake-harness` | `--effort <level>`, for low, medium, high, xhigh and max |',
+                "| `fake-harness` | can't (planted break) |", 1), 'fail start: effort:'),
         ]
         for label, content, expected in cases:
             with self.subTest(case=label):
                 repo = copy_template(self.tmp / label)
                 (repo / 'README.md').write_text(content, encoding='utf-8')
-                p = run_tool('--repo-dir', str(repo), '--kit-dir', str(self.kit_dir), '--skip-driver-tests', '--timeout', '60')
+                p = run_tool('--repo-dir', str(repo), '--kit-cache', str(self.kit_cache), '--skip-driver-tests', '--timeout', '60')
                 self.assertEqual(p.returncode, 1, f'{label}\nstdout:\n{p.stdout}\nstderr:\n{p.stderr}')
                 self.assertIn(expected, p.stdout + p.stderr)
                 self.assertNotIn('ok:', p.stdout)
@@ -147,17 +147,32 @@ class FixtureCITest(unittest.TestCase):
             with self.subTest(case=label):
                 repo = copy_template(self.tmp / label)
                 (repo / 'kit-commit').write_bytes(raw)
-                p = run_tool('--repo-dir', str(repo), '--kit-dir', str(self.kit_dir), '--skip-driver-tests', '--timeout', '30')
+                p = run_tool('--repo-dir', str(repo), '--kit-cache', str(self.kit_cache), '--skip-driver-tests', '--timeout', '30')
                 self.assertEqual(p.returncode, 2, f'{label}\nstdout:\n{p.stdout}\nstderr:\n{p.stderr}')
                 self.assertNotIn('ok:', p.stdout)
         repo_sym = copy_template(self.tmp / 'symlink')
         (repo_sym / 'kit-commit').unlink()
         (repo_sym / 'kit-commit').symlink_to(ROOT / 'kit-commit')
-        p = run_tool('--repo-dir', str(repo_sym), '--kit-dir', str(self.kit_dir), '--skip-driver-tests', '--timeout', '30')
+        p = run_tool('--repo-dir', str(repo_sym), '--kit-cache', str(self.kit_cache), '--skip-driver-tests', '--timeout', '30')
         self.assertEqual(p.returncode, 2, f'symlink\nstdout:\n{p.stdout}\nstderr:\n{p.stderr}')
 
     def test_failed_read_partial_write_and_safe_retry_keep_existing_data(self):
         repo = copy_template(self.tmp / 'repo')
+        local_remote = self.tmp / 'local-kit-remote'
+        local_remote.mkdir()
+        shutil.copytree(self.kit_dir / 'kernel', local_remote / 'kernel', symlinks=True)
+        if (self.kit_dir / 'adapters' / 'template').is_dir():
+            shutil.copytree(self.kit_dir / 'adapters' / 'template', local_remote / 'adapters' / 'template', symlinks=True)
+        git_env = dict(os.environ, GIT_AUTHOR_NAME='synthetic', GIT_AUTHOR_EMAIL='synthetic@example.invalid',
+                       GIT_COMMITTER_NAME='synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
+        for cmd in (
+            ['git', 'init', '-q', str(local_remote)],
+            ['git', '-C', str(local_remote), 'add', '.'],
+            ['git', '-C', str(local_remote), '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'synthetic kit snapshot'],
+        ):
+            subprocess.run(cmd, env=git_env, check=True, capture_output=True, text=True, timeout=30)
+        local_sha = subprocess.check_output(['git', '-C', str(local_remote), 'rev-parse', 'HEAD'], text=True).strip()
+        (repo / 'kit-commit').write_text(local_sha + '\n', encoding='utf-8')
         cache = self.tmp / 'cache'
         cache.mkdir()
         keep = cache / 'unrelated.txt'
@@ -173,13 +188,13 @@ class FixtureCITest(unittest.TestCase):
         self.assertEqual(keep.read_text(encoding='utf-8'), 'keep-me\n')
         self.assertEqual([p.name for p in cache.iterdir()], ['unrelated.txt'])
 
-        # Safe retry against valid local git source succeeds and populates cache atomically.
-        good = run_tool('--repo-dir', str(repo), '--kit-cache', str(cache), '--kit-remote', str(self.kit_dir),
+        # Safe retry against valid local git remote succeeds and populates cache atomically.
+        good = run_tool('--repo-dir', str(repo), '--kit-cache', str(cache), '--kit-remote', str(local_remote),
                         '--skip-driver-tests', '--timeout', '60')
         self.assertEqual(good.returncode, 0, f'stdout:\n{good.stdout}\nstderr:\n{good.stderr}')
         self.assertEqual(keep.read_text(encoding='utf-8'), 'keep-me\n')
-        self.assertTrue((cache / self.kit_commit).is_dir())
-        self.assertEqual(sorted(p.name for p in cache.iterdir()), sorted(['unrelated.txt', self.kit_commit]))
+        self.assertTrue((cache / local_sha).is_dir())
+        self.assertEqual(sorted(p.name for p in cache.iterdir()), sorted(['unrelated.txt', local_sha]))
 
         # Reuse existing verified cache entry even when remote is unavailable, preserving all data.
         reused = run_tool('--repo-dir', str(repo), '--kit-cache', str(cache), '--kit-remote', str(bad_remote),
@@ -207,7 +222,7 @@ class FixtureCITest(unittest.TestCase):
         )
         os.chmod(slow_repo / 'driver', 0o755)
         t0 = time.monotonic()
-        timed = run_tool('--repo-dir', str(slow_repo), '--kit-dir', str(self.kit_dir),
+        timed = run_tool('--repo-dir', str(slow_repo), '--kit-cache', str(self.kit_cache),
                          '--skip-driver-tests', '--timeout', '2', timeout=20)
         self.assertEqual(timed.returncode, 2, f'stdout:\n{timed.stdout}\nstderr:\n{timed.stderr}')
         self.assertLess(time.monotonic() - t0, 10)
@@ -221,7 +236,7 @@ class FixtureCITest(unittest.TestCase):
         )
         os.chmod(slow_repo / 'driver', 0o755)
         proc = subprocess.Popen(
-            [sys.executable, '-I', str(TOOL), '--repo-dir', str(slow_repo), '--kit-dir', str(self.kit_dir),
+            [sys.executable, '-I', str(TOOL), '--repo-dir', str(slow_repo), '--kit-cache', str(self.kit_cache),
              '--skip-driver-tests', '--timeout', '30'],
             cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
