@@ -1,0 +1,30 @@
+name: Driver CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fixtures:
+    name: fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check driver tests and pinned kit on fixtures
+        run: python3 -I tools/check-fixtures.py --timeout 300 --kit-cache "$RUNNER_TEMP/openwiz-kit"
+      - name: Run fixture CI regression tests
+        env:
+          OPENWIZ_KIT_CACHE: ${{ runner.temp }}/openwiz-kit
+        run: python3 -I test_fixture_ci.py -v
