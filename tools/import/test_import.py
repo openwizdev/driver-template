@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for tools/import/import-driver.py, on local fixture repositories only.
-
-Every git call here and in the tool runs with GIT_ALLOW_PROTOCOL=file, so git
-refuses any network transport: the tests cannot reach a network even by mistake.
-"""
 import os
 from pathlib import Path
 import subprocess
@@ -127,7 +122,6 @@ class ImportTest(unittest.TestCase):
         return self.git(repo, 'log', '-1', '--format=%an|%ae|%ad|%cn|%ce|%cd|%B', '--date=raw', rev)
 
     def imported(self, branch, since=None):
-        """The imported side of the branch's import merge, oldest first."""
         tip = f'{branch}^2'
         rng = [tip, '--not', since] if since else [tip]
         return self.git(self.target, 'rev-list', '--reverse', '--topo-order', *rng).split()
@@ -138,7 +132,7 @@ class ImportTest(unittest.TestCase):
     # proofs
 
     def test_main_folder_history_comes_across_with_authors(self):
-        r = self.do_import('main')
+        r = self.do_import('refs/heads/main')
         commits = self.imported('import/demo')
         self.assertEqual([self.meta(self.target, c) for c in commits],
                          [self.meta(self.source, self.bob), self.meta(self.source, self.dana)])
@@ -149,7 +143,7 @@ class ImportTest(unittest.TestCase):
         self.assertIn('2 commits', r.stdout)
 
     def test_files_outside_the_folder_are_never_carried(self):
-        self.do_import('main')
+        self.do_import('refs/heads/main')
         for c in self.imported('import/demo'):
             for path in self.files(c):
                 self.assertIn(path.split('/')[0], ('driver', 'README.md', 'fixtures'), (c, path))
@@ -160,7 +154,7 @@ class ImportTest(unittest.TestCase):
         self.assertNotIn('crates/x.rs', self.files('import/demo'))
 
     def test_joined_tree_keeps_template_files_and_driver_wins_its_own_names(self):
-        self.do_import('main')
+        self.do_import('refs/heads/main')
         t = self.target
         self.assertEqual(self.git(t, 'show', 'import/demo:driver'), 'v2')
         self.assertEqual(self.git(t, 'show', 'import/demo:README.md'), 'Driver: demo')
@@ -170,10 +164,11 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(self.git(t, 'rev-parse', 'main'), self.template)
 
     def test_pull_request_branch_comes_across_after_main(self):
-        self.do_import('main')
+        self.do_import('refs/heads/main')
         before = self.git(self.target, 'rev-parse', 'import/demo')
         self.do_import('refs/pull/7/head', branch='import/demo-pr7', onto='import/demo')
         self.assertEqual(self.git(self.target, 'rev-parse', 'import/demo-pr7^1'), before)
+        self.assertEqual(self.git(self.target, 'rev-parse', 'import/demo'), before)
         new = self.imported('import/demo-pr7', since='import/demo')
         self.assertEqual([self.meta(self.target, c) for c in new],
                          [self.meta(self.source, self.erin1), self.meta(self.source, self.erin2)])
@@ -182,7 +177,7 @@ class ImportTest(unittest.TestCase):
         self.assertNotIn('fixtures/fake', files)
         self.assertNotIn('ci/list.txt', files)
         self.assertEqual(self.git(self.target, 'show', 'import/demo-pr7:driver'), 'v3')
-        self.assertIn('fixtures/fake-harness', self.files('import/demo-pr7^1'))
+        self.assertIn('.github/workflows/ci.yml', files)
 
     def test_pull_request_branch_alone_carries_its_whole_folder_history(self):
         self.do_import('refs/pull/7/head')
@@ -193,7 +188,7 @@ class ImportTest(unittest.TestCase):
     def test_existing_branch_is_refused_and_kept(self):
         self.git(self.target, 'branch', 'import/demo', self.template)
         before = self.refs()
-        r = self.do_import('main', ok=False)
+        r = self.do_import('refs/heads/main', ok=False)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn('already exists', r.stderr)
         self.assertNotIn('Traceback', r.stderr)
@@ -207,7 +202,7 @@ class ImportTest(unittest.TestCase):
         self.assertNotIn('Traceback', r.stderr)
         self.assertEqual(r.stdout, '')
         self.assertEqual(self.refs(), before)
-        self.do_import('main')
+        self.do_import('refs/heads/main')
         after = self.refs().split('\n')
         self.assertEqual(sorted(set(after) - set(before.split('\n'))),
                          [f'refs/heads/import/demo {self.git(self.target, "rev-parse", "import/demo")}'])
@@ -215,15 +210,15 @@ class ImportTest(unittest.TestCase):
     def test_bad_inputs_are_refused_before_any_write(self):
         before = self.refs()
         for folder in ('../demo', '/adapters/demo', '-adapters', 'adapters/none', ''):
-            r = self.run_tool('--source', str(self.source), '--ref', 'main', '--folder', folder,
+            r = self.run_tool('--source', str(self.source), '--ref', 'refs/heads/main', '--folder', folder,
                               '--into', str(self.target), '--branch', 'import/demo')
             self.assertEqual(r.returncode, 1 if folder == 'adapters/none' else 2, (folder, r.stderr))
             self.assertNotIn('Traceback', r.stderr)
-        for ref in ('-main', '--upload-pack=touch x'):
+        for ref in ('-main', '--upload-pack=touch x', 'main', 'refs/heads/main:refs/heads/x', 'refs/heads/*'):
             r = self.run_tool('--source', str(self.source), '--ref', ref, '--folder', FOLDER,
                               '--into', str(self.target), '--branch', 'import/demo')
             self.assertEqual(r.returncode, 2, (ref, r.stderr))
-        r = self.run_tool('--source', str(self.source), '--ref', 'main', '--folder', FOLDER,
+        r = self.run_tool('--source', str(self.source), '--ref', 'refs/heads/main', '--folder', FOLDER,
                           '--into', str(self.target), '--branch', 'bad..name')
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(self.refs(), before)
@@ -231,15 +226,30 @@ class ImportTest(unittest.TestCase):
 
     def test_network_sources_are_refused_in_tests(self):
         before = self.refs()
-        r = self.run_tool('--source', 'https://example.invalid/OpenWiz.git', '--ref', 'main', '--folder', FOLDER,
+        r = self.run_tool('--source', 'https://example.invalid/OpenWiz.git', '--ref', 'refs/heads/main', '--folder', FOLDER,
                           '--into', str(self.target), '--branch', 'import/demo')
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertNotIn('Traceback', r.stderr)
         self.assertEqual(self.refs(), before)
 
+    def test_out_of_time_writes_nothing_and_leaves_no_fetched_ref(self):
+        before = self.refs()
+        r = self.run_tool('--source', str(self.source), '--ref', 'refs/pull/7/head', '--folder', FOLDER,
+                          '--into', str(self.target), '--timeout', '0.000001')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('ran out of time', r.stderr)
+        self.assertEqual(self.refs(), before)
+
+    def test_a_same_named_tag_never_replaces_the_branch_asked_for(self):
+        self.git(self.source, 'tag', 'main', self.pr)
+        self.do_import('refs/heads/main')
+        self.assertEqual(self.git(self.target, 'rev-parse', 'import/demo^2^{tree}'),
+                         self.git(self.source, 'rev-parse', f'{self.main}:{FOLDER}'))
+        self.assertEqual(len(self.imported('import/demo')), 2)
+
     def test_import_is_repeatable_to_the_same_commits(self):
-        self.do_import('main')
-        self.do_import('main', branch='import/again')
+        self.do_import('refs/heads/main')
+        self.do_import('refs/heads/main', branch='import/again')
         self.assertEqual(self.imported('import/demo'), self.imported('import/again'))
 
 
