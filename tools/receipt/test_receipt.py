@@ -78,7 +78,11 @@ FAKE_GH = textwrap.dedent('''\
         if state.get('fail_upload'): print('upload failed', file=sys.stderr); sys.exit(1)
         if os.environ.get('FAKE_GH_UPLOADED'): open(os.environ['FAKE_GH_UPLOADED'], 'wb').write(open(argv[3], 'rb').read())
         print(f'uploaded {os.path.basename(argv[3])}'); sys.exit(0)
+    if argv[:2] == ['release', 'download']:
+        if 'release_receipt' not in state: print('asset not found', file=sys.stderr); sys.exit(1)
+        open(argv[argv.index('--output') + 1], 'wb').write(state['release_receipt'].encode('utf-8')); sys.exit(0)
     if argv[:2] == ['pr', 'create']:
+        if state.get('pr_exists'): print('a pull request for branch already exists', file=sys.stderr); sys.exit(1)
         if state.get('fail_pr'): print('pr create failed', file=sys.stderr); sys.exit(1)
         print(state.get('pr_url', 'https://github.com/openwizdev/WizMarket/pull/999')); sys.exit(0)
     if argv[:2] == ['repo', 'fork']: print('forked'); sys.exit(0)
@@ -372,6 +376,98 @@ class ReceiptToolTest(unittest.TestCase):
         time.sleep(0.2)
         with self.assertRaises(ProcessLookupError):
             os.kill(child_pid, 0)
+
+    def test_publish_retry_resumes_identical_state_and_refuses_different_state(self):
+        rel = f'receipts/sample-driver/2030-01-02-{self.release_commit[:12]}.txt'
+        branch = f'receipt-sample-driver-2030-01-02-{self.release_commit[:12]}'
+        b_sha = 'd' * 40
+        updated_listing = json.dumps(dict(self.listing, status='verified', proof={'receipt': rel}), indent=2) + '\n'
+        enc_listing = base64.b64encode(updated_listing.encode('utf-8')).decode('ascii')
+
+        def branch_api(receipt_text):
+            enc_r = base64.b64encode(receipt_text.encode('utf-8')).decode('ascii')
+            return {
+                'POST repos/example-author/WizMarket/git/refs': {'rc': 1, 'stderr': 'gh: Reference already exists (HTTP 422)'},
+                f'GET repos/example-author/WizMarket/git/ref/heads/{branch}': {'body': {'object': {'sha': b_sha}}},
+                f'GET repos/example-author/WizMarket/contents/{rel}?ref={b_sha}': {'body': {'content': enc_r, 'encoding': 'base64'}},
+                f'GET repos/example-author/WizMarket/contents/listings/sample-driver.json?ref={b_sha}': {'body': {'content': enc_listing, 'encoding': 'base64'}},
+            }
+
+        out_pr = self.tmp / 'retry-pr'; out_pr.mkdir()
+        self.write_gh_state(fail_pr=True)
+        r1 = self.run_tool(*self.base_args(out_pr), stdin_text='yes\n')
+        self.assertEqual(r1.returncode, 2, r1.stderr)
+        self.assertEqual([c for c in self.gh_calls() if c['argv'][:2] == ['release', 'upload']], [])
+        expected_text = (out_pr / rel).read_text(encoding='utf-8')
+        self.gh_log.unlink(missing_ok=True)
+        self.write_gh_state(api=branch_api(expected_text))
+        r2 = self.run_tool(*self.base_args(out_pr), stdin_text='yes\n')
+        self.assertEqual(r2.returncode, 0, f'stdout={r2.stdout}\nstderr={r2.stderr}')
+        self.assertIn('https://github.com/openwizdev/WizMarket/pull/999', r2.stdout)
+        self.assertEqual(len([c for c in self.gh_calls() if c['argv'][:2] == ['release', 'upload']]), 1)
+
+        out_next = self.tmp / 'retry-next-day'; out_next.mkdir(); self.gh_log.unlink(missing_ok=True)
+        rel_next = f'receipts/sample-driver/2030-01-03-{self.release_commit[:12]}.txt'
+        self.write_gh_state(api={f'GET repos/openwizdev/WizMarket/contents/{rel_next}?ref={self.base_sha}': {'rc': 1, 'stderr': 'gh: Not Found (HTTP 404)'}})
+        nargs = [a if a != '2030-01-02' else '2030-01-03' for a in self.base_args(out_next)]
+        r_next = self.run_tool(*nargs, stdin_text='yes\n')
+        self.assertEqual(r_next.returncode, 0, f'stdout={r_next.stdout}\nstderr={r_next.stderr}')
+
+        out_rel = self.tmp / 'retry-rel'; out_rel.mkdir(); self.gh_log.unlink(missing_ok=True)
+        rel_with_txt = {'tagName': 'v1.0.0', 'targetCommitish': 'main', 'isDraft': False, 'assets': [{'name': 'driver.tar.gz'}, {'name': 'receipt.txt'}]}
+        self.write_gh_state(release=rel_with_txt, release_receipt=expected_text)
+        r_same = self.run_tool(*self.base_args(out_rel), stdin_text='yes\n')
+        self.assertEqual(r_same.returncode, 0, f'stdout={r_same.stdout}\nstderr={r_same.stderr}')
+        self.assertEqual([c for c in self.gh_calls() if c['argv'][:2] == ['release', 'upload']], [])
+        out_rel_diff = self.tmp / 'retry-rel-diff'; out_rel_diff.mkdir(); self.gh_log.unlink(missing_ok=True)
+        self.write_gh_state(release=rel_with_txt, release_receipt=expected_text.replace('2030-01-02', '2029-12-31'))
+        r_diff = self.run_tool(*self.base_args(out_rel_diff), stdin_text='yes\n')
+        self.assertEqual(r_diff.returncode, 1, r_diff.stderr)
+        self.assertEqual(self.gh_writes(), [])
+        self.assertEqual(list(out_rel_diff.rglob('*')), [])
+
+        out_up = self.tmp / 'retry-upload'; out_up.mkdir(); self.gh_log.unlink(missing_ok=True)
+        self.write_gh_state(fail_upload=True)
+        u1 = self.run_tool(*self.base_args(out_up), stdin_text='yes\n')
+        self.assertEqual(u1.returncode, 2, u1.stderr)
+        self.gh_log.unlink(missing_ok=True)
+        pr_api = dict(branch_api(expected_text))
+        pr_api[f'GET repos/openwizdev/WizMarket/pulls?state=open&head=example-author:{branch}&base=main'] = {
+            'body': [{'html_url': 'https://github.com/openwizdev/WizMarket/pull/999', 'head': {'sha': b_sha}}]}
+        self.write_gh_state(pr_exists=True, api=pr_api)
+        u2 = self.run_tool(*self.base_args(out_up), stdin_text='yes\n')
+        self.assertEqual(u2.returncode, 0, f'stdout={u2.stdout}\nstderr={u2.stderr}')
+        self.assertEqual(len([c for c in self.gh_calls() if c['argv'][:2] == ['release', 'upload']]), 1)
+
+        out_y = self.tmp / 'retry-decline'; out_y.mkdir(); self.gh_log.unlink(missing_ok=True)
+        self.write_gh_state()
+        self.assertEqual(self.run_tool(*self.base_args(out_y), stdin_text='y\n').returncode, 1)
+        self.assertEqual(self.gh_writes(), [])
+        self.assertEqual(self.run_tool(*self.base_args(out_y), stdin_text='yes\n').returncode, 0)
+
+        out_to = self.tmp / 'retry-timeout'; out_to.mkdir(); self.gh_log.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=f'{self.bin_dir}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                   FAKE_GH_STATE=str(self.gh_state), FAKE_GH_LOG=str(self.gh_log), GIT_ALLOW_PROTOCOL='file')
+        targs = [a if a != '30' else '2' for a in self.base_args(out_to)]
+        proc = subprocess.Popen([sys.executable, '-I', str(TOOL), *targs], cwd=str(self.repo_dir), env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(2.4)
+        _, err_to = proc.communicate('yes\n', timeout=10)
+        self.assertEqual(proc.returncode, 2, err_to)
+        self.assertIn('total timeout exceeded', err_to)
+        self.assertEqual(self.gh_writes(), [])
+        self.assertEqual(self.run_tool(*self.base_args(out_to), stdin_text='yes\n').returncode, 0)
+
+        out_ld = self.tmp / 'retry-local-diff'; out_ld.mkdir(); self.gh_log.unlink(missing_ok=True)
+        lp = out_ld / rel; lp.parent.mkdir(parents=True); lp.write_text('DIFFERENT\n', encoding='utf-8')
+        self.assertEqual(self.run_tool(*self.base_args(out_ld), stdin_text='yes\n').returncode, 1)
+        self.assertEqual(lp.read_text(encoding='utf-8'), 'DIFFERENT\n')
+        self.assertEqual(self.gh_writes(), [])
+
+        out_bd = self.tmp / 'retry-branch-diff'; out_bd.mkdir(); self.gh_log.unlink(missing_ok=True)
+        self.write_gh_state(api=branch_api('DIFFERENT\n'))
+        self.assertEqual(self.run_tool(*self.base_args(out_bd), stdin_text='yes\n').returncode, 1)
+        self.assertEqual([c for c in self.gh_calls() if c['argv'][:2] in (['pr', 'create'], ['release', 'upload'])], [])
 
     def test_readme_receipt_section_documents_tool_and_keeps_headers_unique(self):
         text = README.read_text(encoding='utf-8')
