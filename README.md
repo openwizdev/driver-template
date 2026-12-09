@@ -55,3 +55,22 @@ python3 -I tools/import/import-driver.py --source https://github.com/openwizdev/
 ```
 
 A move ticket pushes the first branch as `main` (the driver's own files replace the template's files of the same top-level name; the template's CI, `tools/` and `kit-commit` stay), then opens the second as the driver's first pull request. Both imports rewrite the same commits to the same ids, so the pull request shows only that branch's own commits. The tool writes one new branch and nothing else (git keeps the fetched objects until its next `gc`, but only that branch is ever pushed): it refuses an existing branch, a folder missing at the ref, or a pull request that conflicts with `--onto`, and leaves every ref as it was, so a failed run can be retried as is. `--timeout` (default 900 seconds) bounds the whole run. Its tests use local fixture repositories and no network: `python3 -I tools/import/test_import.py`.
+
+## Receipt
+
+After tagging and publishing a release `v<major>.<minor>.<patch>` and listing the driver in `openwizdev/WizMarket`, run the receipt tool from a clean checkout of that exact tag on your own machine, using your own signed-in harness and `gh` logins:
+
+```sh
+python3 -I tools/receipt/receipt.py \
+  --listing <listing-id> \
+  --host <real-host> \
+  --tag v1.0.0 \
+  --ticket-repo <owner/throwaway-repo> \
+  --ticket <number> \
+  --harness <harness> \
+  --model <model>
+```
+
+The tool checks `schema.json` and the README against the pinned OpenWiz commit in `kit-commit`, runs all five checks of `kernel/driver-kit/kit.py` on your throwaway ticket, and writes the 14-line WizMarket v1 receipt to `~/.local/state/openwiz-receipts/receipts/<listing>/<YYYY-MM-DD>-<commit12>.txt` (override with `--out <dir>`, never overwriting an existing receipt). Pass `--receipt-only` to stop after writing the local receipt.
+
+Before attaching `receipt.txt` to the GitHub release or opening the WizMarket pull request, the tool verifies the GitHub release tag and existing WizMarket listing, shows the exact receipt and planned actions, and asks you to type `yes`. Without an exact `yes`, nothing is attached and no pull request is opened. The throwaway repository and ticket never appear in the receipt or the pull request.
