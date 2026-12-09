@@ -279,9 +279,11 @@ def build_receipt(listing, host, driver_repo, release_commit, kit_commit, harnes
     return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
-def write_receipt_exclusive(out_dir, rel_path, data):
+def write_receipt_exclusive(out_dir, rel_path, data, allow_identical=False):
     target = Path(out_dir) / rel_path
     if os.path.lexists(target):
+        if allow_identical and read_regular(target, 65536, f'existing receipt {target}') == data:
+            return target
         raise Refused(f'receipt already exists at {target}; refusing to overwrite')
     tmp = None
     try:
@@ -295,6 +297,8 @@ def write_receipt_exclusive(out_dir, rel_path, data):
         try:
             os.link(tmp, target)
         except FileExistsError:
+            if allow_identical and read_regular(target, 65536, f'existing receipt {target}') == data:
+                return target
             raise Refused(f'receipt already exists at {target}; refusing to overwrite')
     except OSError as exc:
         raise InfraError(f'could not write receipt: {exc}')
@@ -322,27 +326,55 @@ def require_sha(obj, label):
     return sha
 
 
-def verify_release_and_listing(args, driver_repo, driver_name, release_commit, kit_commit, rel_receipt, deadline):
+def read_repo_file_bytes(repo, path, ref, deadline, label):
+    resp = gh_json(['api', f'repos/{repo}/contents/{path}?ref={ref}'], deadline, label, err_cls=Refused)
+    if (not isinstance(resp, dict) or resp.get('encoding') != 'base64'
+            or not isinstance(resp.get('content'), str) or len(resp['content']) > (1 << 20)):
+        raise Refused(f'incomplete {label} content response')
+    try:
+        return base64.b64decode(re.sub(r'\s+', '', resp['content']), validate=True)
+    except ValueError:
+        raise Refused(f'could not decode {label} content')
+
+
+def extract_exact_ref_object(ref_data, want_ref):
+    if isinstance(ref_data, list):
+        matches = [r for r in ref_data if isinstance(r, dict) and r.get('ref') == want_ref]
+        if len(matches) != 1:
+            raise Refused(f'ambiguous or missing ref {want_ref} on GitHub')
+        ref_obj = matches[0].get('object')
+    elif isinstance(ref_data, dict) and ref_data.get('ref') == want_ref:
+        ref_obj = ref_data.get('object')
+    else:
+        raise Refused(f'unexpected ref response for {want_ref}')
+    if not isinstance(ref_obj, dict) or not HEX40_RE.fullmatch(str(ref_obj.get('sha', ''))):
+        raise Refused(f'invalid ref object for {want_ref} on GitHub')
+    return ref_obj
+
+
+def verify_remote_branch_matches(head_repo, sha, rel_receipt, listing, receipt_bytes, listing_bytes, deadline):
+    remote_receipt = read_repo_file_bytes(head_repo, rel_receipt, sha, deadline, 'existing branch receipt')
+    remote_listing = read_repo_file_bytes(head_repo, f'listings/{listing}.json', sha, deadline, 'existing branch listing')
+    if remote_receipt != receipt_bytes or remote_listing != listing_bytes:
+        raise Refused(f'existing branch on {head_repo} at {sha[:12]} does not match this receipt and listing')
+
+
+def verify_release_and_listing(args, driver_repo, driver_name, release_commit, kit_commit, rel_receipt, tmp, deadline):
     rel = gh_json(['release', 'view', args.tag, '--repo', driver_repo, '--json', 'tagName,targetCommitish,assets,isDraft'],
                   deadline, 'gh release view', err_cls=Refused)
     if (not isinstance(rel, dict) or rel.get('tagName') != args.tag
             or not isinstance(rel.get('assets'), list) or rel.get('isDraft') is not False):
         raise Refused('incomplete, draft, or mismatched release metadata from gh')
+    existing_release_receipt = None
     if any(isinstance(a, dict) and a.get('name') == 'receipt.txt' for a in rel['assets']):
-        raise Refused(f'release {args.tag} already has a receipt.txt asset')
+        existing_rel_path = tmp / 'existing-release-receipt.txt'
+        rc, _, _ = run_cmd(['gh', 'release', 'download', args.tag, '--repo', driver_repo,
+                            '--pattern', 'receipt.txt', '--output', str(existing_rel_path)], deadline)
+        if rc != 0:
+            raise Refused(f'release {args.tag} already has a receipt.txt asset')
+        existing_release_receipt = read_regular(existing_rel_path, 65536, 'existing release receipt.txt')
     ref_data = gh_json(['api', f'repos/{driver_repo}/git/ref/tags/{args.tag}'], deadline, 'tag ref read', err_cls=Refused)
-    want_ref = f'refs/tags/{args.tag}'
-    if isinstance(ref_data, list):
-        matches = [r for r in ref_data if isinstance(r, dict) and r.get('ref') == want_ref]
-        if len(matches) != 1:
-            raise Refused(f'ambiguous or missing tag ref {want_ref} on GitHub')
-        ref_obj = matches[0].get('object')
-    elif isinstance(ref_data, dict) and ref_data.get('ref') == want_ref:
-        ref_obj = ref_data.get('object')
-    else:
-        raise Refused(f'unexpected tag ref response for {want_ref}')
-    if not isinstance(ref_obj, dict) or not HEX40_RE.fullmatch(str(ref_obj.get('sha', ''))):
-        raise Refused('invalid tag ref object on GitHub')
+    ref_obj = extract_exact_ref_object(ref_data, f'refs/tags/{args.tag}')
     gh_commit = ref_obj['sha']
     if ref_obj.get('type') == 'tag':
         tag_obj = gh_json(['api', f'repos/{driver_repo}/git/tags/{gh_commit}'], deadline, 'annotated tag read', err_cls=Refused)
@@ -359,14 +391,11 @@ def verify_release_and_listing(args, driver_repo, driver_name, release_commit, k
     base_sha = main_ref.get('object', {}).get('sha') if isinstance(main_ref, dict) else None
     if not isinstance(base_sha, str) or not HEX40_RE.fullmatch(base_sha):
         raise Refused('could not read WizMarket main commit SHA')
-    listing_resp = gh_json(['api', f'repos/{args.wizmarket_repo}/contents/listings/{args.listing}.json?ref={base_sha}'],
-                           deadline, 'WizMarket listing read', err_cls=Refused)
-    if (not isinstance(listing_resp, dict) or listing_resp.get('encoding') != 'base64'
-            or not isinstance(listing_resp.get('content'), str) or len(listing_resp['content']) > (1 << 20)):
-        raise Refused('incomplete WizMarket listing content response')
     try:
-        listing_text = base64.b64decode(re.sub(r'\s+', '', listing_resp['content']), validate=True).decode('utf-8')
-    except (ValueError, UnicodeError):
+        listing_text = read_repo_file_bytes(
+            args.wizmarket_repo, f'listings/{args.listing}.json', base_sha, deadline, 'WizMarket listing read'
+        ).decode('utf-8')
+    except UnicodeError:
         raise Refused('could not decode WizMarket listing JSON')
     listing = parse_json_strict(listing_text, 'WizMarket listing', err_cls=Refused)
     if not isinstance(listing, dict):
@@ -395,15 +424,10 @@ def verify_release_and_listing(args, driver_repo, driver_name, release_commit, k
     updated_text = json.dumps(updated, indent=2, ensure_ascii=False) + '\n'
     if args.ticket_repo in updated_text or has_private(updated_text):
         raise Refused('updated listing holds private-looking data')
-    return base_sha, updated_text.encode('utf-8')
+    return base_sha, updated_text.encode('utf-8'), existing_release_receipt
 
 
-def publish_receipt(args, driver_repo, release_commit, kit_commit, rel_receipt, receipt_bytes, base_sha, listing_bytes, run_by, tmp, deadline):
-    upload_path = tmp / 'receipt.txt'
-    upload_path.write_bytes(receipt_bytes)
-    rc, _, err = run_cmd(['gh', 'release', 'upload', args.tag, str(upload_path), '--repo', driver_repo], deadline)
-    if rc != 0:
-        raise InfraError(f'gh release upload failed: {err.strip()[:160]}')
+def publish_receipt(args, driver_repo, release_commit, kit_commit, rel_receipt, receipt_bytes, base_sha, listing_bytes, run_by, tmp, deadline, existing_release_receipt=None):
     wm_name = args.wizmarket_repo.split('/', 1)[1]
     if args.wizmarket_fork:
         head_repo = args.wizmarket_fork
@@ -439,18 +463,47 @@ def publish_receipt(args, driver_repo, release_commit, kit_commit, rel_receipt, 
                              stdin_obj={'message': f'Verify {args.listing} at {driver_repo}@{release_commit[:12]}',
                                         'tree': tree_sha, 'parents': [base_sha]}), 'git commit')
     branch = f'receipt-{args.listing}-{args.date}-{release_commit[:12]}'
-    gh_json(['api', '-X', 'POST', f'repos/{head_repo}/git/refs', '--input', '-'], deadline, 'git ref',
-            stdin_obj={'ref': f'refs/heads/{branch}', 'sha': commit_sha})
-    head_ref = branch if head_repo == args.wizmarket_repo else f'{head_repo.split("/", 1)[0]}:{branch}'
+    rc, ref_out, ref_err = run_cmd(['gh', 'api', '-X', 'POST', f'repos/{head_repo}/git/refs', '--input', '-'], deadline,
+                                   stdin_text=json.dumps({'ref': f'refs/heads/{branch}', 'sha': commit_sha}))
+    if rc != 0:
+        if 'Reference already exists' in ref_err or '422' in ref_err:
+            ref_info = gh_json(['api', f'repos/{head_repo}/git/ref/heads/{branch}'], deadline, 'existing branch read', err_cls=Refused)
+            existing_sha = extract_exact_ref_object(ref_info, f'refs/heads/{branch}')['sha']
+            verify_remote_branch_matches(head_repo, existing_sha, rel_receipt, args.listing, receipt_bytes, listing_bytes, deadline)
+        else:
+            raise InfraError(f'git ref failed: {ref_err.strip()[:160]}')
+    else:
+        parse_json_strict(ref_out, 'git ref')
+    head_owner = head_repo.split('/', 1)[0]
+    head_ref = branch if head_repo == args.wizmarket_repo else f'{head_owner}:{branch}'
     pr_title = f'Verify {args.listing} ({driver_repo} {args.tag})'
     pr_body = (f'Adds the 14-line kit receipt `{rel_receipt}` and marks `listings/{args.listing}.json` as `verified`.\n\n'
                f'- Driver: `{driver_repo}@{release_commit}` (`{args.tag}`)\n'
                f'- Kit: `openwizdev/OpenWiz@{kit_commit}`\n- Result: `5 of 5 pass`\n')
     rc, out, err = run_cmd(['gh', 'pr', 'create', '--repo', args.wizmarket_repo, '--base', 'main', '--head', head_ref,
                             '--title', pr_title, '--body', pr_body], deadline)
-    if rc != 0 or not out.strip():
+    if rc == 0 and out.strip():
+        pr_url = out.strip()
+    elif 'already exists' in err.lower():
+        prs = gh_json(['api', f'repos/{args.wizmarket_repo}/pulls?state=open&head={head_owner}:{branch}&base=main'],
+                      deadline, 'existing pull request read', err_cls=Refused)
+        if not isinstance(prs, list) or len(prs) != 1 or not isinstance(prs[0], dict):
+            raise Refused(f'pull request already exists for {head_ref}, but could not verify a single open pull request')
+        pr_url = prs[0].get('html_url')
+        pr_sha = prs[0].get('head', {}).get('sha') if isinstance(prs[0].get('head'), dict) else None
+        if (not isinstance(pr_url, str) or not pr_url.startswith(f'https://github.com/{args.wizmarket_repo}/pull/')
+                or not isinstance(pr_sha, str) or not HEX40_RE.fullmatch(pr_sha)):
+            raise Refused(f'incomplete existing pull request metadata for {head_ref}')
+        verify_remote_branch_matches(head_repo, pr_sha, rel_receipt, args.listing, receipt_bytes, listing_bytes, deadline)
+    else:
         raise InfraError(f'gh pr create failed: {err.strip()[:160]}')
-    return out.strip()
+    if existing_release_receipt is None:
+        upload_path = tmp / 'receipt.txt'
+        upload_path.write_bytes(receipt_bytes)
+        rc, _, err = run_cmd(['gh', 'release', 'upload', args.tag, str(upload_path), '--repo', driver_repo], deadline)
+        if rc != 0:
+            raise InfraError(f'gh release upload failed: {err.strip()[:160]}')
+    return pr_url
 
 
 def run_tool(args, deadline):
@@ -487,14 +540,16 @@ def run_tool(args, deadline):
         if has_private(val) or args.ticket_repo in val:
             raise Refused(f'{field_name} holds private-looking data')
     rel_receipt = f'receipts/{args.listing}/{args.date}-{release_commit[:12]}.txt'
-    if os.path.lexists(Path(args.out) / rel_receipt):
-        raise Refused(f'receipt already exists at {Path(args.out) / rel_receipt}; refusing to overwrite')
-    base_sha = listing_bytes = None
-    if not args.receipt_only:
-        base_sha, listing_bytes = verify_release_and_listing(args, driver_repo, driver_name, release_commit, kit_commit, rel_receipt, deadline)
-
+    local_receipt = Path(args.out) / rel_receipt
+    if os.path.lexists(local_receipt):
+        if args.receipt_only or local_receipt.is_symlink() or not local_receipt.is_file():
+            raise Refused(f'receipt already exists at {local_receipt}; refusing to overwrite')
+    base_sha = listing_bytes = existing_release_receipt = None
     with tempfile.TemporaryDirectory(prefix='openwiz-receipt-') as raw_tmp:
         tmp = Path(raw_tmp)
+        if not args.receipt_only:
+            base_sha, listing_bytes, existing_release_receipt = verify_release_and_listing(
+                args, driver_repo, driver_name, release_commit, kit_commit, rel_receipt, tmp, deadline)
         kit_src = acquire_kit(args, kit_commit, tmp, deadline)
         kit = tmp / 'kit'
         shutil.copytree(kit_src / 'kernel', kit / 'kernel', symlinks=True)
@@ -539,20 +594,29 @@ def run_tool(args, deadline):
         pass_lines = normalize_kit_output(out)
         receipt_bytes = build_receipt(args.listing, args.host, driver_repo, release_commit, kit_commit,
                                       args.harness, args.model, args.date, run_by, pass_lines, args.ticket_repo)
-        written = write_receipt_exclusive(args.out, rel_receipt, receipt_bytes)
+        if existing_release_receipt is not None and existing_release_receipt != receipt_bytes:
+            raise Refused(f'release {args.tag} already has a different receipt.txt asset; refusing to overwrite')
+        written = write_receipt_exclusive(args.out, rel_receipt, receipt_bytes, allow_identical=not args.receipt_only)
         if args.receipt_only:
             print(f'ok: receipt written to {written}')
             return 0
         sys.stdout.write(receipt_bytes.decode('utf-8'))
-        sys.stdout.write(f'Plan: attach receipt.txt to {driver_repo} {args.tag} and open a pull request on {args.wizmarket_repo}.\n')
+        if existing_release_receipt is None:
+            sys.stdout.write(f'Plan: open a pull request on {args.wizmarket_repo} and attach receipt.txt to {driver_repo} {args.tag}.\n')
+        else:
+            sys.stdout.write(f'Plan: open a pull request on {args.wizmarket_repo} (identical receipt.txt already attached to {driver_repo} {args.tag}).\n')
         sys.stdout.write("Type 'yes' to continue: ")
         sys.stdout.flush()
         answer = sys.stdin.readline().rstrip('\r\n')
         if answer != 'yes':
             raise Refused("aborted: explicit 'yes' required; nothing attached and no pull request opened")
         pr_url = publish_receipt(args, driver_repo, release_commit, kit_commit, rel_receipt, receipt_bytes,
-                                 base_sha, listing_bytes, run_by, tmp, deadline)
-        print(f'ok: attached receipt.txt to {driver_repo} {args.tag} and opened {pr_url}')
+                                 base_sha, listing_bytes, run_by, tmp, deadline,
+                                 existing_release_receipt=existing_release_receipt)
+        if existing_release_receipt is None:
+            print(f'ok: attached receipt.txt to {driver_repo} {args.tag} and opened {pr_url}')
+        else:
+            print(f'ok: verified existing receipt.txt on {driver_repo} {args.tag} and opened {pr_url}')
         return 0
 
 

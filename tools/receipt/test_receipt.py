@@ -388,7 +388,7 @@ class ReceiptToolTest(unittest.TestCase):
             enc_r = base64.b64encode(receipt_text.encode('utf-8')).decode('ascii')
             return {
                 'POST repos/example-author/WizMarket/git/refs': {'rc': 1, 'stderr': 'gh: Reference already exists (HTTP 422)'},
-                f'GET repos/example-author/WizMarket/git/ref/heads/{branch}': {'body': {'object': {'sha': b_sha}}},
+                f'GET repos/example-author/WizMarket/git/ref/heads/{branch}': {'body': {'ref': f'refs/heads/{branch}', 'object': {'sha': b_sha}}},
                 f'GET repos/example-author/WizMarket/contents/{rel}?ref={b_sha}': {'body': {'content': enc_r, 'encoding': 'base64'}},
                 f'GET repos/example-author/WizMarket/contents/listings/sample-driver.json?ref={b_sha}': {'body': {'content': enc_listing, 'encoding': 'base64'}},
             }
